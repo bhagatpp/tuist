@@ -1,0 +1,159 @@
+name: Fork Release
+
+on:
+  push:
+    tags:
+      - 'fork-*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to release (e.g., 4.135.0)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+env:
+  # Set to 'true' if you have Apple Developer credentials configured
+  # Otherwise the build will be unsigned
+  SIGNING_ENABLED: ${{ secrets.APPLE_CERTIFICATE_BASE64 != '' }}
+
+jobs:
+  release:
+    name: Build and Release
+    runs-on: macos-14
+    timeout-minutes: 60
+    env:
+      # Apple Developer credentials (optional - for signed builds)
+      APPLE_CERTIFICATE_BASE64: ${{ secrets.APPLE_CERTIFICATE_BASE64 }}
+      APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+      APPLE_ID: ${{ secrets.APPLE_ID }}
+      APPLE_ID_PASSWORD: ${{ secrets.APPLE_ID_PASSWORD }}
+      APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+      APPLE_DEVELOPER_NAME: ${{ secrets.APPLE_DEVELOPER_NAME }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Select Xcode
+        run: |
+          if [ -f .xcode-version-releases ]; then
+            XCODE_VERSION=$(cat .xcode-version-releases)
+          elif [ -f .xcode-version ]; then
+            XCODE_VERSION=$(cat .xcode-version)
+          else
+            XCODE_VERSION="16.0"
+          fi
+          echo "Using Xcode $XCODE_VERSION"
+          sudo xcode-select -switch /Applications/Xcode_${XCODE_VERSION}.app || sudo xcode-select -switch /Applications/Xcode.app
+
+      - uses: jdx/mise-action@v2
+
+      - name: Extract version from tag or input
+        id: version
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            VERSION="${{ github.event.inputs.version }}"
+          else
+            VERSION="${GITHUB_REF#refs/tags/fork-}"
+          fi
+          echo "VERSION=$VERSION" >> $GITHUB_OUTPUT
+          echo "Releasing version: $VERSION"
+
+      - name: Update version in Constants.swift
+        run: |
+          sed -i '' -e "s/@TaskLocal public static var version: String! = \".*\"/@TaskLocal public static var version: String! = \"${{ steps.version.outputs.VERSION }}\"/" \
+            "cli/Sources/TuistSupport/Constants.swift"
+          
+          # Verify the change
+          grep -n "version: String" cli/Sources/TuistSupport/Constants.swift
+
+      - name: Update mise.toml version
+        run: |
+          sed -i '' "s/tuist = \".*\"/tuist = \"${{ steps.version.outputs.VERSION }}\"/" mise.toml
+
+      - name: Install Tuist dependencies
+        run: tuist install
+
+      - name: Check signing status
+        id: signing
+        run: |
+          if [ -n "$APPLE_CERTIFICATE_BASE64" ] && [ -n "$APPLE_TEAM_ID" ]; then
+            echo "SIGNED=true" >> $GITHUB_OUTPUT
+            echo "✅ Signing credentials found - will produce signed build"
+          else
+            echo "SIGNED=false" >> $GITHUB_OUTPUT
+            echo "⚠️ No signing credentials - will produce unsigned build"
+          fi
+
+      - name: Bundle CLI
+        run: |
+          chmod +x mise/tasks/cli/bundle-fork.sh
+          mise run cli:bundle-fork
+
+      - name: Prepare release notes
+        id: notes
+        run: |
+          SIGNED="${{ steps.signing.outputs.SIGNED }}"
+          
+          if [ "$SIGNED" = "true" ]; then
+            INSTALL_INSTRUCTIONS="## Installation
+
+          \`\`\`bash
+          curl -L ${{ github.server_url }}/${{ github.repository }}/releases/download/fork-${{ steps.version.outputs.VERSION }}/tuist.zip -o tuist.zip
+          unzip tuist.zip
+          sudo mv tuist /usr/local/bin/
+          \`\`\`"
+          else
+            INSTALL_INSTRUCTIONS="## Installation
+
+          \`\`\`bash
+          curl -L ${{ github.server_url }}/${{ github.repository }}/releases/download/fork-${{ steps.version.outputs.VERSION }}/tuist.zip -o tuist.zip
+          unzip tuist.zip
+
+          # Required for unsigned binaries - removes macOS quarantine
+          xattr -d com.apple.quarantine tuist
+          xattr -d com.apple.quarantine ProjectDescription.framework
+
+          sudo mv tuist /usr/local/bin/
+          \`\`\`
+
+          > **Note**: This is an unsigned build. The \`xattr\` commands are required to bypass macOS Gatekeeper."
+          fi
+          
+          # Write to file to preserve formatting
+          cat << 'RELEASE_EOF' > release_notes.md
+          Fork release based on Tuist ${{ steps.version.outputs.VERSION }}
+          
+          RELEASE_EOF
+          
+          echo "$INSTALL_INSTRUCTIONS" >> release_notes.md
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: ${{ steps.version.outputs.VERSION }}
+          tag_name: fork-${{ steps.version.outputs.VERSION }}
+          body_path: release_notes.md
+          files: |
+            build/tuist.zip
+            build/ProjectDescription.xcframework.zip
+            build/SHASUMS256.txt
+            build/SHASUMS512.txt
+          draft: false
+          prerelease: false
+
+      - name: Summary
+        run: |
+          echo "## Release Summary" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "**Version:** ${{ steps.version.outputs.VERSION }}" >> $GITHUB_STEP_SUMMARY
+          echo "**Signed:** ${{ steps.signing.outputs.SIGNED }}" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "### Artifacts" >> $GITHUB_STEP_SUMMARY
+          echo "- tuist.zip" >> $GITHUB_STEP_SUMMARY
+          echo "- ProjectDescription.xcframework.zip" >> $GITHUB_STEP_SUMMARY
+          echo "- SHASUMS256.txt" >> $GITHUB_STEP_SUMMARY
+          echo "- SHASUMS512.txt" >> $GITHUB_STEP_SUMMARY

@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Install tuist to the mise install path
+
+set -euo pipefail
+
+DOWNLOAD_PATH="${ASDF_DOWNLOAD_PATH:-$MISE_DOWNLOAD_PATH}"
+INSTALL_PATH="${ASDF_INSTALL_PATH:-$MISE_INSTALL_PATH}"
+
+mkdir -p "$INSTALL_PATH/bin"
+mkdir -p "$INSTALL_PATH/lib"
+
+# Copy binary
+cp "$DOWNLOAD_PATH/tuist" "$INSTALL_PATH/bin/"
+chmod +x "$INSTALL_PATH/bin/tuist"
+
+# Copy framework
+if [ -d "$DOWNLOAD_PATH/ProjectDescription.framework" ]; then
+    cp -r "$DOWNLOAD_PATH/ProjectDescription.framework" "$INSTALL_PATH/lib/"
+fi
+
+# Copy templates
+if [ -d "$DOWNLOAD_PATH/Templates" ]; then
+    cp -r "$DOWNLOAD_PATH/Templates" "$INSTALL_PATH/"
+fi
+
+echo "Installed tuist fork v${ASDF_INSTALL_VERSION:-$MISE_INSTALL_VERSION}"

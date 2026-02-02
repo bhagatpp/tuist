@@ -1,0 +1,27 @@
+#!/usr/bin/env bash
+# Download tuist from your fork's GitHub releases
+
+set -euo pipefail
+
+GITHUB_REPO="bhagatpp/tuist"
+VERSION="${ASDF_INSTALL_VERSION:-$MISE_INSTALL_VERSION}"
+DOWNLOAD_PATH="${ASDF_DOWNLOAD_PATH:-$MISE_DOWNLOAD_PATH}"
+
+# Download URL
+URL="https://github.com/${GITHUB_REPO}/releases/download/fork-${VERSION}/tuist.zip"
+
+echo "Downloading tuist fork v${VERSION}..."
+curl -fsSL "$URL" -o "${DOWNLOAD_PATH}/tuist.zip"
+
+# Extract
+cd "$DOWNLOAD_PATH"
+unzip -q tuist.zip
+rm tuist.zip
+
+# Remove quarantine (for macOS)
+if command -v xattr &> /dev/null; then
+    xattr -d com.apple.quarantine tuist 2>/dev/null || true
+    xattr -d com.apple.quarantine ProjectDescription.framework 2>/dev/null || true
+fi
+
+echo "Download complete!"
